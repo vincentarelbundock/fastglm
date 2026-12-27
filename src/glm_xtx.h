@@ -15,8 +15,8 @@ class glm_xtx final : public glm {
 
     void accumulate_normal_equations() override {
         Rcpp::List m = moments(z, w.cwiseProduct(w).eval());
-        XtWX_buf = Rcpp::as<Eigen::MatrixXd>(m["xtx"]);
-        Xtwz_buf = Rcpp::as<Eigen::VectorXd>(m["xty"]);
+        XtWX_buf = Rcpp::as<Eigen::MatrixXd>(m["xtwx"]);
+        Xtwz_buf = Rcpp::as<Eigen::VectorXd>(m["xtwy"]);
         if (XtWX_buf.rows() != nvars || XtWX_buf.cols() != nvars || Xtwz_buf.size() != nvars)
             Rcpp::stop("invalid XtX moments");
     }
