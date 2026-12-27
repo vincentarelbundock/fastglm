@@ -42,7 +42,7 @@ List fastglm(Rcpp::NumericMatrix Xs,
              double tol,
              int maxit,
              int fam_code,
-             const fglm::FamilyParams& fam_params, bool inference)
+             const fglm::FamilyParams& fam_params, bool inference, const List* ops)
 {
     const Map<MatrixXd>  X(as<Map<MatrixXd> >(Xs));
     const Map<VectorXd>  y(as<Map<VectorXd> >(ys));
@@ -51,7 +51,7 @@ List fastglm(Rcpp::NumericMatrix Xs,
     const Map<VectorXd>  beta_init(as<Map<VectorXd> >(starts));
     const Map<VectorXd>  mu_init(as<Map<VectorXd> >(mus));
     const Map<VectorXd>  eta_init(as<Map<VectorXd> >(etas));
-    Index                n = X.rows();
+    Index                n = ops ? y.size() : X.rows();
     if ((Index)y.size() != n) throw invalid_argument("size mismatch");
 
     // instantiate fitting class
@@ -60,7 +60,7 @@ List fastglm(Rcpp::NumericMatrix Xs,
     std::unique_ptr<glm> glm_solver(new glm(X, y, weights, offset,
                          var, mu_eta, linkinv, dev_resids,
                          valideta, validmu, tol, maxit, type,
-                         is_big_matrix, fam_code, fam_params));
+                         is_big_matrix, fam_code, fam_params, false, nullptr, ops));
 
     // initialize parameters
     glm_solver->init_parms(beta_init, mu_init, eta_init);
@@ -81,7 +81,7 @@ List fastglm(Rcpp::NumericMatrix Xs,
     int rank           = glm_solver->get_rank();
     bool converged     = glm_solver->get_converged();
 
-    int df = X.rows() - rank;
+    int df = n - rank;
 
     return List::create(_["coefficients"]      = beta,
                         _["se"]                = se,
@@ -117,10 +117,20 @@ List fit_glm(Rcpp::NumericMatrix x, Rcpp::NumericVector y, Rcpp::NumericVector w
              Function var, Function mu_eta, Function linkinv, Function dev_resids,
              Function valideta, Function validmu,
              int type, double tol, int maxit, int fam_code = -1,
-             Rcpp::Nullable<Rcpp::NumericVector> fam_params = R_NilValue, bool inference = true)
+             Rcpp::Nullable<Rcpp::NumericVector> fam_params = R_NilValue, bool inference = true,
+             Rcpp::Nullable<Rcpp::List> design_ops = R_NilValue)
 {
+    List ops;
+    if (design_ops.isNotNull()) {
+        if (x.nrow() || x.ncol() != start.size() || (type != 2 && type != 3) ||
+            (fam_code != fglm::FAM_BINOMIAL_LOGIT && fam_code != fglm::FAM_POISSON_LOG) ||
+            y.size() != weights.size() || y.size() != offset.size() ||
+            y.size() != eta.size() || y.size() != mu.size())
+            stop("invalid XtX solver inputs");
+        ops = List(design_ops.get());
+    }
     fglm::FamilyParams fp = parse_fam_params(fam_params);
-    return fastglm(x, y, weights, offset, start, mu, eta, var, mu_eta, linkinv, dev_resids, valideta, validmu, type, tol, maxit, fam_code, fp, inference);
+    return fastglm(x, y, weights, offset, start, mu, eta, var, mu_eta, linkinv, dev_resids, valideta, validmu, type, tol, maxit, fam_code, fp, inference, design_ops.isNotNull() ? &ops : nullptr);
 }
 
 

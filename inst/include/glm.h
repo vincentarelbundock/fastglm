@@ -61,6 +61,9 @@ protected:
     typedef ColPivHouseholderQR<MatrixXd>::PermutationType  Permutation;
     typedef Permutation::IndicesType                        Indices;
     
+    // With a structured design X has zero rows and only supplies the width.
+    // The R callbacks run on the main thread, outside parallel blocks.
+    const Rcpp::List* design_ops;
     const Eigen::Ref<const MatrixXd> X;
     const Map<VectorXd> Y;
     const Map<VectorXd> weights;
@@ -233,7 +236,12 @@ protected:
     {
         binomial_current=false;
         // eta <- drop(x %*% beta) + offset, over fixed row blocks
-        fglm::apply_X_streamed(X, beta, offset, eta);
+        if (design_ops) {
+            Function times = (*design_ops)["times"];
+            VectorXd value = as<VectorXd>(times(beta));
+            if (value.size() != nobs) stop("invalid XtX product length");
+            eta = value + offset;
+        } else fglm::apply_X_streamed(X, beta, offset, eta);
     }
     
     virtual void update_z() override
@@ -1026,7 +1034,16 @@ protected:
         // the n*p product W*X. Instead accumulate X'W^2 X and X'W^2 z
         // directly in row blocks (threaded, identical for every thread count).
         if (use_streaming) {
-            fglm::accumulate_xtwx_xtwz_fused(X, w, z, XtWX_buf, Xtwz_buf, block_buf, wz_block_buf, -1, &block_pool);
+            if (design_ops) {
+                Function moments = (*design_ops)["moments"];
+                List m = moments(z, w.cwiseProduct(w).eval());
+                XtWX_buf = as<MatrixXd>(m["xtx"]);
+                Xtwz_buf = as<VectorXd>(m["xty"]);
+                if (XtWX_buf.rows() != nvars || XtWX_buf.cols() != nvars || Xtwz_buf.size() != nvars)
+                    stop("invalid XtX moments");
+            } else {
+                fglm::accumulate_xtwx_xtwz_fused(X, w, z, XtWX_buf, Xtwz_buf, block_buf, wz_block_buf, -1, &block_pool);
+            }
             if (type == 2) {
                 Ch.compute(XtWX_buf.selfadjointView<Lower>());
                 if (Ch.info() != Eigen::Success || Ch.rcond() < 1e-12)
@@ -1144,6 +1161,10 @@ protected:
     
     void finalize_inference(int iter) override
     {
+        if (design_ops) {
+            GlmBase<Eigen::VectorXd, Eigen::MatrixXd>::finalize_inference(iter);
+            return;
+        }
         if (prepared_info) {
             update_var_mu(); update_mu_eta(); update_w();
             if (prepared_info) {
@@ -1345,10 +1366,11 @@ public:
         int fam_code_ = -1,
         const fglm::FamilyParams &fam_params_ = fglm::FamilyParams(),
         bool firth_flag = false,
-        const PreparedGlmInfo* prepared_ = nullptr) :
-    GlmBase<Eigen::VectorXd, Eigen::MatrixXd>(X_.rows(), X_.cols(),
+        const PreparedGlmInfo* prepared_ = nullptr,
+        const Rcpp::List* ops = nullptr) :
+    GlmBase<Eigen::VectorXd, Eigen::MatrixXd>(ops ? Y_.size() : X_.rows(), X_.cols(),
                                                      tol_, maxit_),
-                                                     X(X_),
+                                                     design_ops(ops), X(X_),
                                                      Y(Y_),
                                                      weights(weights_),
                                                      offset(offset_),

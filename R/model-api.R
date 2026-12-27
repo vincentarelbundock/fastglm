@@ -3,6 +3,14 @@
 #' Constructs the model frame using the same conventions as [stats::glm()].
 #' Factors, contrasts, offsets, missing observations, and prediction terms are
 #' retained for subsequent inference and prediction.
+#'
+#' The experimental option \code{options(fastglm.backend = "xtx")} uses
+#' \pkg{XtX} (>= 0.0.1.6) for formula designs, matrix-vector products and
+#' weighted crossproducts. Use \code{method = "llt"} or \code{"ldlt"} with
+#' a full-rank binomial-logit or Poisson-log model without bias reduction.
+#' The retained design is an XtX object. Singular fits stop without a dense
+#' QR refit. Set \code{options(fastglm.backend = "native")} to restore the
+#' default. Matrix inputs are unaffected by the option.
 #' @param x a model formula.
 #' @param data,subset,na.action,weights,offset,contrasts See [stats::glm()].
 #' @param family a GLM family.
@@ -37,14 +45,55 @@ fastglm.formula <- function(x, data, family = gaussian(), subset, na.action,
                             trace = NULL, ...) {
     covariance <- match.arg(covariance)
     cl <- match.call(expand.dots = TRUE)
-    cl[[1L]] <- quote(stats::glm)
-    cl$formula <- cl$x
-    cl$x <- TRUE
-    cl$method <- quote(fastglm::fastglm_fit)
-    cl$tol <- cl$maxit <- cl$firth <- cl$covariance <- cl$threads <- cl$trace <- NULL
-    cl$control <- list(fastmethod = method, tol = tol, maxit = maxit, firth = firth, covariance = covariance,
-                       threads = threads, trace = trace)
-    out <- eval(cl, parent.frame())
+    backend <- getOption("fastglm.backend", "native")
+    if (identical(backend, "xtx")) {
+        if (!requireNamespace("XtX", quietly = TRUE) || utils::packageVersion("XtX") < "0.0.1.6")
+            stop("Install XtX >= 0.0.1.6 to use the XtX backend.")
+        # Keep stats' formula evaluation and NA handling without calling model.matrix.
+        fields <- c("x", "data", "subset", "weights", "na.action", "offset",
+                    "start", "etastart", "mustart")
+        mf <- cl[c(1L, which(names(cl) %in% fields))]
+        names(mf)[names(mf) == "x"] <- "formula"
+        mf$start <- NULL
+        mf$drop.unused.levels <- TRUE
+        mf[[1L]] <- quote(stats::model.frame)
+        mf <- eval(mf, parent.frame())
+        tt <- attr(mf, "terms")
+        design <- XtX::design_matrix(tt, mf, contrasts.arg = contrasts)
+        dots <- match.call(expand.dots = FALSE)$...
+        if (length(dots) && (is.null(names(dots)) ||
+            !all(names(dots) %in% c("start", "etastart", "mustart", "singular.ok"))))
+            stop("Unsupported additional argument for the XtX backend.")
+        out <- fastglm_fit(design, model.response(mf), family = family,
+            weights = model.weights(mf), offset = model.offset(mf), start = eval(dots$start, parent.frame()),
+            etastart = model.extract(mf, "etastart"), mustart = model.extract(mf, "mustart"),
+            intercept = attr(tt, "intercept") == 1L,
+            control = list(fastmethod = method, tol = tol, maxit = maxit, firth = firth,
+                           covariance = covariance, threads = threads, trace = trace))
+        attr(out$x, "assign") <- design$setup$assign
+        out$model <- mf
+        out$terms <- tt
+        out$formula <- x
+        out$contrasts <- design$contrasts
+        out$xlevels <- stats::.getXlevels(tt, mf)
+        out$na.action <- attr(mf, "na.action")
+        if (!missing(data)) out$data <- data
+        out$control <- list(fastmethod = method, tol = tol, maxit = maxit, firth = firth,
+                            covariance = covariance, threads = threads, trace = trace)
+        out$method <- fastglm_fit
+        out$backend <- "xtx"
+        class(out) <- c("fastglmFit", "glm", "lm")
+    } else {
+        if (!identical(backend, "native")) stop("fastglm.backend must be 'native' or 'xtx'.")
+        cl[[1L]] <- quote(stats::glm)
+        cl$formula <- cl$x
+        cl$x <- TRUE
+        cl$method <- quote(fastglm::fastglm_fit)
+        cl$tol <- cl$maxit <- cl$firth <- cl$covariance <- cl$threads <- cl$trace <- NULL
+        cl$control <- list(fastmethod = method, tol = tol, maxit = maxit, firth = firth, covariance = covariance,
+                           threads = threads, trace = trace)
+        out <- eval(cl, parent.frame())
+    }
     out$call <- match.call()
     out$call[[1L]] <- quote(fastglm::fastglm)
     # Rename x to formula in place, so the call keeps the user's argument order.

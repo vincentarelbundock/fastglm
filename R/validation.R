@@ -263,7 +263,7 @@
     j <- which(is.int)[1L]
     if (is.na(j) || !any(weights > 0)) return(start)
     b <- suppressWarnings(family$linkfun(sum(weights * y) / sum(weights)))
-    cval <- as.numeric(x[1L, j])
+    cval <- if (inherits(x, "xtx_matrix")) 1 else as.numeric(x[1L, j])
     if (length(b) != 1L || !is.finite(b) || !is.finite(cval) || cval == 0) return(start)
     # Without offsets the intercept-only linear predictor is one value, so
     # validity is checked once instead of per observation.

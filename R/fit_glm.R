@@ -303,8 +303,13 @@ fastglmPure <- function(x, y,
     weights <- as.vector(weights)
     offset  <- as.vector(offset)
 
+    structured <- inherits(x, "xtx_matrix")
     is_sparse_matrix <- inherits(x, "dgCMatrix")
-    if (is_sparse_matrix)
+    if (structured) {
+        if (auto || !method %in% 2:3 || firth || !ncol(x) || inherits(x, "xtx_remote"))
+            stop("XtX requires a nonempty in-memory design, method = 'llt' or 'ldlt', and firth = FALSE.")
+        is_big_matrix <- FALSE
+    } else if (is_sparse_matrix)
     {
         is_big_matrix <- FALSE
         if (method != 2 & method != 3)
@@ -432,7 +437,7 @@ fastglmPure <- function(x, y,
         stop("cannot find valid starting values: please specify some", call. = FALSE)
 
     # Intercept columns are found once and reused below.
-    is.int <- .intercept_columns(x)
+    is.int <- if (structured) colnames(x) == "(Intercept)" else .intercept_columns(x)
     # Default anchor for step-halving in the first iteration: the
     # intercept-only fit, which is valid whenever the mean response is
     # (zeros, the earlier default, can lie outside the domain of the link,
@@ -467,12 +472,18 @@ fastglmPure <- function(x, y,
         res$intercept <- any(is.int)
     } else if (!is_big_matrix)
     {
-        res <- fit_glm(x, drop(y), drop(weights), drop(offset),
+        ops <- NULL
+        if (structured) {
+            if (!fc %in% c(3L, 7L)) stop("XtX supports binomial(logit) and poisson(log) only.")
+            ops <- list(times = function(b) as.vector(x %*% b),
+                        moments = function(z, w) XtX::augmented_gram(x, z, weights = w, centered = FALSE))
+        }
+        res <- fit_glm(if (structured) matrix(0, 0L, nvars) else x, drop(y), drop(weights), drop(offset),
                        drop(start), drop(mu), drop(eta),
                        family$variance, family$mu.eta, family$linkinv, family$dev.resids,
                        family$valideta, family$validmu,
                        as.integer(method[1]), as.double(tol[1]), as.integer(maxit[1]),
-                       as.integer(fc), fp, inference = inference != "none")
+                       as.integer(fc), fp, inference = inference != "none", design_ops = ops)
 
         res$intercept <- any(is.int)
     } else

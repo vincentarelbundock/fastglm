@@ -66,4 +66,12 @@ A fitted model inheriting from `fastglmFit`, `glm`, and `lm`.
 Constructs the model frame using the same conventions as [stats::glm()].
 Factors, contrasts, offsets, missing observations, and prediction terms are
 retained for subsequent inference and prediction.
+
+The experimental option \code{options(fastglm.backend = "xtx")} uses
+\pkg{XtX} (>= 0.0.1.6) for formula designs, matrix-vector products and
+weighted crossproducts. Use \code{method = "llt"} or \code{"ldlt"} with
+a full-rank binomial-logit or Poisson-log model without bias reduction.
+The retained design is an XtX object. Singular fits stop without a dense
+QR refit. Set \code{options(fastglm.backend = "native")} to restore the
+default. Matrix inputs are unaffected by the option.
 }
