@@ -51,7 +51,7 @@ List fastglm(SEXP Xs,
     const Map<VectorXd>  beta_init(as<Map<VectorXd> >(starts));
     const Map<VectorXd>  mu_init(as<Map<VectorXd> >(mus));
     const Map<VectorXd>  eta_init(as<Map<VectorXd> >(etas));
-    std::unique_ptr<glm> glm_solver;
+    std::unique_ptr<GlmCommon> glm_solver;
     if (Rf_isNewList(Xs)) {
         glm_solver = std::make_unique<glm_xtx>(List(Xs), beta_init.size(), y, weights, offset,
             var, mu_eta, linkinv, dev_resids, valideta, validmu, tol, maxit, type, fam_code, fam_params);

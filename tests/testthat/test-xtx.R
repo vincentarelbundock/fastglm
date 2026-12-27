@@ -147,3 +147,32 @@ test_that("XtX returns a full Gaussian fit with and without prior weights", {
         expect_equal(predict(b, d, se.fit = TRUE), predict(a, d, se.fit = TRUE))
     }
 })
+
+test_that("dense, sparse and XtX share logit step control with offsets", {
+    skip_if_not_installed("XtX", "0.0.1.7")
+    skip_if_not_installed("Matrix")
+    old <- options("fastglm.backend")
+    on.exit(options(old))
+    set.seed(137)
+    d <- data.frame(x = rnorm(500), g = gl(5, 100), w = rep(0:3, 125),
+                    off = rnorm(500, sd = .1), y = rbinom(500, 1, .5))
+    # The second full step overshoots and must be halved.
+    start <- c(-2, rep(0, 2 * nlevels(d$g) - 1))
+    for (method in c("llt", "ldlt")) {
+        run <- function(backend) {
+            options(fastglm.backend = backend)
+            fastglm(y ~ x * g, data = d, weights = w, offset = off, family = binomial(),
+                    method = method, start = start)
+        }
+        ref <- run("native")
+        sparse <- fastglm(Matrix::sparse.model.matrix(~ x * g, d), d$y, weights = d$w,
+                          offset = d$off, family = binomial(), method = method, start = start)
+        for (fit in list(sparse, run("xtx"))) {
+            expect_true(fit$converged)
+            expect_equal(fit$iter, ref$iter)
+            expect_equal(unname(coef(fit)), unname(coef(ref)))
+            expect_equal(unname(vcov(fit)), unname(vcov(ref)))
+            expect_equal(fit$deviance, ref$deviance)
+        }
+    }
+})
