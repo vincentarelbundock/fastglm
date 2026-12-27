@@ -112,25 +112,29 @@ static fglm::FamilyParams parse_fam_params(Rcpp::Nullable<Rcpp::NumericVector> f
 }
 
 // [[Rcpp::export]]
-List fit_glm(Rcpp::NumericMatrix x, Rcpp::NumericVector y, Rcpp::NumericVector weights, Rcpp::NumericVector offset,
+List fit_glm(SEXP x, Rcpp::NumericVector y, Rcpp::NumericVector weights, Rcpp::NumericVector offset,
              Rcpp::NumericVector start, Rcpp::NumericVector mu, Rcpp::NumericVector eta,
              Function var, Function mu_eta, Function linkinv, Function dev_resids,
              Function valideta, Function validmu,
              int type, double tol, int maxit, int fam_code = -1,
-             Rcpp::Nullable<Rcpp::NumericVector> fam_params = R_NilValue, bool inference = true,
-             Rcpp::Nullable<Rcpp::List> design_ops = R_NilValue)
+             Rcpp::Nullable<Rcpp::NumericVector> fam_params = R_NilValue, bool inference = true)
 {
+    // A design is either the original numeric matrix or two R operations.
+    // For the latter, only the column count is needed to size Eigen buffers.
+    const bool structured = Rf_isNewList(x);
     List ops;
-    if (design_ops.isNotNull()) {
-        if (x.nrow() || x.ncol() != start.size() || (type != 2 && type != 3) ||
+    if (structured) {
+        if ((type != 2 && type != 3) ||
             (fam_code != fglm::FAM_BINOMIAL_LOGIT && fam_code != fglm::FAM_POISSON_LOG) ||
             y.size() != weights.size() || y.size() != offset.size() ||
             y.size() != eta.size() || y.size() != mu.size())
             stop("invalid XtX solver inputs");
-        ops = List(design_ops.get());
+        ops = List(x);
     }
+    NumericMatrix design = structured ? NumericMatrix(0, static_cast<int>(start.size())) : as<NumericMatrix>(x);
     fglm::FamilyParams fp = parse_fam_params(fam_params);
-    return fastglm(x, y, weights, offset, start, mu, eta, var, mu_eta, linkinv, dev_resids, valideta, validmu, type, tol, maxit, fam_code, fp, inference, design_ops.isNotNull() ? &ops : nullptr);
+    return fastglm(design, y, weights, offset, start, mu, eta, var, mu_eta, linkinv, dev_resids,
+                   valideta, validmu, type, tol, maxit, fam_code, fp, inference, structured ? &ops : nullptr);
 }
 
 

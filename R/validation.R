@@ -52,6 +52,7 @@
 }
 
 .intercept_columns <- function(x) {
+    if (inherits(x, "xtx_matrix")) return(colnames(x) == "(Intercept)")
     if (inherits(x, "dgCMatrix")) {
         # A nonzero constant sparse column must store every row. No dense copy.
         return(vapply(seq_len(ncol(x)), function(j) {

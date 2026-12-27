@@ -24,3 +24,23 @@ test_that("XtX uses the same GLM solver on factor interactions", {
     expect_error(fastglm(y ~ x, data = d, family = poisson()), "llt")
     expect_error(fastglm(y ~ x, data = d, method = "llt"), "binomial")
 })
+
+test_that("XtX and native fits use the same formula rows and offsets", {
+    skip_if_not_installed("XtX", "0.0.1.6")
+    old <- options("fastglm.backend")
+    on.exit(options(old))
+    d <- mtcars
+    d$wt[1] <- NA
+    b <- c(0, 0)
+    run <- function(key) {
+        options(fastglm.backend = key)
+        fastglm(carb ~ wt, data = d, family = poisson(), subset = cyl != 6,
+                offset = log(hp), na.action = na.omit, method = "ldlt", start = b)
+    }
+    native <- run("native")
+    xtx <- run("xtx")
+    expect_equal(rownames(xtx$model), rownames(native$model))
+    expect_equal(coef(xtx), coef(native))
+    expect_equal(vcov(xtx), vcov(native))
+    expect_equal(xtx$null.deviance, native$null.deviance)
+})

@@ -437,7 +437,7 @@ fastglmPure <- function(x, y,
         stop("cannot find valid starting values: please specify some", call. = FALSE)
 
     # Intercept columns are found once and reused below.
-    is.int <- if (structured) colnames(x) == "(Intercept)" else .intercept_columns(x)
+    is.int <- .intercept_columns(x)
     # Default anchor for step-halving in the first iteration: the
     # intercept-only fit, which is valid whenever the mean response is
     # (zeros, the earlier default, can lie outside the domain of the link,
@@ -472,18 +472,13 @@ fastglmPure <- function(x, y,
         res$intercept <- any(is.int)
     } else if (!is_big_matrix)
     {
-        ops <- NULL
-        if (structured) {
-            if (!fc %in% c(3L, 7L)) stop("XtX supports binomial(logit) and poisson(log) only.")
-            ops <- list(times = function(b) as.vector(x %*% b),
-                        moments = function(z, w) XtX::augmented_gram(x, z, weights = w, centered = FALSE))
-        }
-        res <- fit_glm(if (structured) matrix(0, 0L, nvars) else x, drop(y), drop(weights), drop(offset),
+        design <- if (structured) .xtx_ops(x, fc) else x
+        res <- fit_glm(design, drop(y), drop(weights), drop(offset),
                        drop(start), drop(mu), drop(eta),
                        family$variance, family$mu.eta, family$linkinv, family$dev.resids,
                        family$valideta, family$validmu,
                        as.integer(method[1]), as.double(tol[1]), as.integer(maxit[1]),
-                       as.integer(fc), fp, inference = inference != "none", design_ops = ops)
+                       as.integer(fc), fp, inference = inference != "none")
 
         res$intercept <- any(is.int)
     } else
