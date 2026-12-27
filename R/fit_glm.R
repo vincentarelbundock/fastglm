@@ -428,7 +428,8 @@ fastglmPure <- function(x, y,
                 } else
                 {
                     coefold <- start
-                    offset + as.vector(x %*% start)
+                    if (structured && is.numeric(start) && is.null(dim(start)) && isTRUE(all(start == 0)))
+                        offset else offset + as.vector(x %*% start)
                 }
             } else family$linkfun(mustart)
     mu <- linkinv(eta)

@@ -37,7 +37,7 @@ LinkingTo:
     BH,
     bigmemory
 Suggests:
-    XtX (>= 0.0.1.6),
+    XtX (>= 0.0.1.7),
     glm2,
     knitr,
     rmarkdown,
