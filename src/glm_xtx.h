@@ -1,9 +1,14 @@
 #pragma once
-#include "../inst/include/glm.h"
+#include "../inst/include/glm_common.h"
+#include "../inst/include/glm_cholesky.h"
 
 // Resolve the versioned API in XtX's xtx_tiles.h at runtime. This keeps
 // XtX optional at build time as well as for native fastglm fits.
-class glm_xtx final : public glm {
+class glm_xtx final : public GlmCommon {
+    using VectorXd = Eigen::VectorXd;
+    using MatrixXd = Eigen::MatrixXd;
+    using ArrayXd = Eigen::ArrayXd;
+    fglm::DenseCholesky chol;
     Rcpp::Function times, moments;
     Rcpp::List plan, products;
     bool tiled = false;
@@ -71,49 +76,51 @@ class glm_xtx final : public glm {
         if (xb.size() != nobs) Rcpp::stop("invalid XtX product length");
         eta = xb + offset;
     }
-    void update_mu() override { if (tiled) mu.swap(var_mu); else glm::update_mu(); }
-    void update_dev_resids() override {
-        if (!tiled) return glm::update_dev_resids();
-        devold = dev;
-        dev = Rcpp::as<double>(products["value"]);
-    }
+    void update_mu() override { if (tiled) mu.swap(var_mu); else GlmCommon::update_mu(); }
     void update_dev_resids_dont_update_old() override {
-        if (!tiled) return glm::update_dev_resids_dont_update_old();
+        if (!tiled) return GlmCommon::update_dev_resids_dont_update_old();
         dev = Rcpp::as<double>(products["value"]);
     }
-    void update_var_mu() override { if (!tiled && !gaussian()) glm::update_var_mu(); }
-    void update_mu_eta() override { if (!tiled && !gaussian()) glm::update_mu_eta(); }
-    void update_z() override { if (!tiled && !gaussian()) glm::update_z(); }
-    void update_w() override { if (tiled) w.swap(z); else if (!gaussian()) glm::update_w(); }
+    void update_var_mu() override { if (!tiled && !gaussian()) GlmCommon::update_var_mu(); }
+    void update_mu_eta() override { if (!tiled && !gaussian()) GlmCommon::update_mu_eta(); }
+    void update_z() override { if (!tiled && !gaussian()) GlmCommon::update_z(); }
+    void update_w() override { if (tiled) w.swap(z); else if (!gaussian()) GlmCommon::update_w(); }
 
     // With the identity link both sides of the Gaussian equations are
     // fixed. Let fastglm factor and solve once, then reuse the full step
     // for its convergence checks, even if a trial step was shortened.
-    void solve_wls(int iter) override {
-        if (!gaussian()) return glm::solve_wls(iter);
-        if (!factor_ready) {
+    void solve_wls(int) override {
+        beta_prev = beta;
+        if (gaussian()) {
+            if (factor_ready) {
+                beta = gaussian_beta;
+                return;
+            }
             z = Y - offset;
             w = weights.cwiseSqrt();
-            glm::solve_wls(iter);
-            gaussian_beta = beta;
-        } else {
-            beta_prev = beta;
-            beta = gaussian_beta;
         }
+        accumulate_normal_equations();
+        chol.factorize_and_solve(type, rank, beta);
+        factor_ready = true;
+        if (gaussian()) gaussian_beta = beta;
     }
 
-    void accumulate_normal_equations() override {
+    bool can_reuse_factorization() override { return rank == nvars; }
+    double fisher_decrement() override { return chol.decrement(beta - beta_prev); }
+    void save_vcov() override { chol.covariance(type, vcov); }
+
+    void accumulate_normal_equations() {
         if (tiled) {
-            XtWX_buf = Rcpp::as<MatrixXd>(products["info"]);
-            Xtwz_buf = Rcpp::as<VectorXd>(products["gradient"]);
+            chol.gram = Rcpp::as<MatrixXd>(products["info"]);
+            chol.rhs = Rcpp::as<VectorXd>(products["gradient"]);
         } else {
             const bool unit = gaussian() && (weights.array() == 1.0).all();
             Rcpp::List m = unit ? moments(z, R_NilValue) : moments(z, w.cwiseProduct(w).eval());
             // design_products returns the Gram and RHS in requested order.
-            XtWX_buf = Rcpp::as<MatrixXd>(m[0]);
-            Xtwz_buf = Rcpp::as<VectorXd>(m[1]);
+            chol.gram = Rcpp::as<MatrixXd>(m[0]);
+            chol.rhs = Rcpp::as<VectorXd>(m[1]);
         }
-        if (XtWX_buf.rows() != nvars || XtWX_buf.cols() != nvars || Xtwz_buf.size() != nvars)
+        if (chol.gram.rows() != nvars || chol.gram.cols() != nvars || chol.rhs.size() != nvars)
             Rcpp::stop("invalid XtX moments");
     }
 
@@ -134,14 +141,14 @@ public:
         update_dev_resids();
     }
 
-    // The empty design gives Eigen the coefficient count without allocating n*p.
     glm_xtx(Rcpp::List ops, Eigen::Index p, const Map<VectorXd>& y,
             const Map<VectorXd>& weights, const Map<VectorXd>& offset,
             Function& variance, Function& mu_eta, Function& linkinv, Function& dev_resids,
             Function& valideta, Function& validmu, double tol, int maxit, int type,
             int family, const fglm::FamilyParams& params)
-        : glm(MatrixXd(0, p), y, weights, offset, variance, mu_eta, linkinv, dev_resids,
-              valideta, validmu, tol, maxit, type, false, family, params),
+        : GlmCommon(p, y, weights, offset, variance, mu_eta, linkinv, dev_resids,
+                    valideta, validmu, tol, maxit, type, family, params),
+          chol(p),
           times(ops["times"]), moments(ops["moments"]), plan(ops["plan"]),
           evaluate(reinterpret_cast<Evaluate>(R_GetCCallable("XtX", "xtx_eval_v4"))) {
         if ((type != 2 && type != 3) ||
