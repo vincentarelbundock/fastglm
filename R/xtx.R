@@ -3,16 +3,20 @@
         stop("Install XtX >= 0.0.1.7 to use the XtX backend.")
 }
 
-# The native tile evaluator uses the prepared plan. Layouts without a
-# tile kernel use the same plan for ordinary weighted products.
+# Gaussian fits request one pair of products. Other families use the
+# same plan for tile evaluation or, where unavailable, weighted products.
 .xtx_ops <- function(x, family_code) {
     .xtx_require()
-    if (!family_code %in% c(3L, 7L)) stop("XtX supports binomial(logit) and poisson(log) only.")
+    if (!family_code %in% c(0L, 3L, 7L))
+        stop("XtX supports gaussian(identity), binomial(logit) and poisson(log) only.")
     plan <- XtX::design_prepare(x)
     list(
         plan = plan,
         times = function(beta) as.vector(x %*% beta),
-        moments = function(z, w) XtX::design_products(plan, y = z, w = w, outputs = c("xtwx", "xtwy"))
+        moments = function(z, w) {
+            outputs <- if (is.null(w)) c("xtx", "xty") else c("xtwx", "xtwy")
+            XtX::design_products(plan, y = z, w = w, outputs = outputs)
+        }
     )
 }
 

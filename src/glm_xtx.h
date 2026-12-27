@@ -7,6 +7,8 @@ class glm_xtx final : public glm {
     Rcpp::Function times, moments;
     Rcpp::List plan, products;
     bool tiled = false;
+    VectorXd gaussian_beta;
+    bool gaussian() const { return fam_code == fglm::FAM_GAUSSIAN_IDENTITY; }
 
     // Each worker writes only its own rows. The two tile buffers first
     // hold dmu/deta and V(mu), then W*z and W for XtX to reduce.
@@ -79,19 +81,37 @@ class glm_xtx final : public glm {
         if (!tiled) return glm::update_dev_resids_dont_update_old();
         dev = Rcpp::as<double>(products["value"]);
     }
-    void update_var_mu() override { if (!tiled) glm::update_var_mu(); }
-    void update_mu_eta() override { if (!tiled) glm::update_mu_eta(); }
-    void update_z() override { if (!tiled) glm::update_z(); }
-    void update_w() override { if (tiled) w.swap(z); else glm::update_w(); }
+    void update_var_mu() override { if (!tiled && !gaussian()) glm::update_var_mu(); }
+    void update_mu_eta() override { if (!tiled && !gaussian()) glm::update_mu_eta(); }
+    void update_z() override { if (!tiled && !gaussian()) glm::update_z(); }
+    void update_w() override { if (tiled) w.swap(z); else if (!gaussian()) glm::update_w(); }
+
+    // With the identity link both sides of the Gaussian equations are
+    // fixed. Let fastglm factor and solve once, then reuse the full step
+    // for its convergence checks, even if a trial step was shortened.
+    void solve_wls(int iter) override {
+        if (!gaussian()) return glm::solve_wls(iter);
+        if (!factor_ready) {
+            z = Y - offset;
+            w = weights.cwiseSqrt();
+            glm::solve_wls(iter);
+            gaussian_beta = beta;
+        } else {
+            beta_prev = beta;
+            beta = gaussian_beta;
+        }
+    }
 
     void accumulate_normal_equations() override {
         if (tiled) {
             XtWX_buf = Rcpp::as<MatrixXd>(products["info"]);
             Xtwz_buf = Rcpp::as<VectorXd>(products["gradient"]);
         } else {
-            Rcpp::List m = moments(z, w.cwiseProduct(w).eval());
-            XtWX_buf = Rcpp::as<MatrixXd>(m["xtwx"]);
-            Xtwz_buf = Rcpp::as<VectorXd>(m["xtwy"]);
+            const bool unit = gaussian() && (weights.array() == 1.0).all();
+            Rcpp::List m = unit ? moments(z, R_NilValue) : moments(z, w.cwiseProduct(w).eval());
+            // design_products returns the Gram and RHS in requested order.
+            XtWX_buf = Rcpp::as<MatrixXd>(m[0]);
+            Xtwz_buf = Rcpp::as<VectorXd>(m[1]);
         }
         if (XtWX_buf.rows() != nvars || XtWX_buf.cols() != nvars || Xtwz_buf.size() != nvars)
             Rcpp::stop("invalid XtX moments");
@@ -110,7 +130,7 @@ public:
         mu = m;
         eta = e;
         rank = nvars;
-        tiled = collect(true);
+        tiled = !gaussian() && collect(true);
         update_dev_resids();
     }
 
@@ -125,7 +145,7 @@ public:
           times(ops["times"]), moments(ops["moments"]), plan(ops["plan"]),
           evaluate(reinterpret_cast<Evaluate>(R_GetCCallable("XtX", "xtx_eval_v4"))) {
         if ((type != 2 && type != 3) ||
-            (family != fglm::FAM_BINOMIAL_LOGIT && family != fglm::FAM_POISSON_LOG))
+            (!gaussian() && family != fglm::FAM_BINOMIAL_LOGIT && family != fglm::FAM_POISSON_LOG))
             Rcpp::stop("unsupported XtX solver or family");
     }
 };
