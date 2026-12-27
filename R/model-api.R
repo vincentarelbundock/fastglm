@@ -45,18 +45,11 @@ fastglm.formula <- function(x, data, family = gaussian(), subset, na.action,
     cl$control <- list(fastmethod = method, tol = tol, maxit = maxit, firth = firth, covariance = covariance,
                        threads = threads, trace = trace)
     backend <- getOption("fastglm.backend", "native")
-    if (identical(backend, "xtx")) {
-        if (...length() && (is.null(...names()) || !all(...names() %in% c("start", "etastart", "mustart", "singular.ok"))))
-            stop("Unsupported additional argument for the XtX backend.")
-        # Let glm handle subset, NA removal, weights and offsets. Stop before model.matrix.
-        cl$method <- "model.frame"
-        mf <- eval(cl, parent.frame())
-        out <- .xtx_fit(mf, x, family, contrasts, cl$control, eval(cl$start, parent.frame()))
-        if (!missing(data)) out$data <- data
-    } else {
-        if (!identical(backend, "native")) stop("fastglm.backend must be 'native' or 'xtx'.")
+    if (identical(backend, "native")) {
         out <- eval(cl, parent.frame())
-    }
+    } else if (identical(backend, "xtx")) {
+        out <- .xtx_fit(cl, parent.frame(), x, data, family, contrasts, ...)
+    } else stop("fastglm.backend must be 'native' or 'xtx'.")
     out$call <- match.call()
     out$call[[1L]] <- quote(fastglm::fastglm)
     # Rename x to formula in place, so the call keeps the user's argument order.
